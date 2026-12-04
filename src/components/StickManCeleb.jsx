@@ -1,14 +1,5 @@
 import { useState } from 'react';
-
-const BRUISE_STAGES = [
-  { key: 'none', label: 'Unscathed' },
-  { key: 'pink', label: 'Pink' },
-  { key: 'red', label: 'Red' },
-  { key: 'deep-red', label: 'Deep Red' },
-  { key: 'deep-maroon', label: 'Deep Maroon' },
-  { key: 'blue', label: 'Blue' },
-  { key: 'black', label: 'Blackened' },
-];
+import { getBruiseStage } from '../utils/bruiseState';
 
 const SLAP_HAND_PATH =
   'M28 52 L14 26 C11 20 19 15 23 22 L34 42 L32 14 C32 7 41 7 42 14 L46 40 L52 12 C53 5 62 7 61 14 L58 41 L69 18 C72 12 80 16 77 22 L66 47 L84 36 C90 32 95 40 89 45 L67 64 C60 72 48 76 37 72 C29 69 25 60 28 52 Z';
@@ -17,18 +8,27 @@ export function StickManCeleb({
   celeb,
   slotNumber,
   slapCount,
+  bruiseLevel = 0,
+  justHealed = false,
   mood, // 'idle' | 'nervous' | 'slapped' | 'cheering'
   slapStyle = 'right', // 'left' | 'right' | 'flying' | 'double'
   slapLabel,
   lastQuip,
   dramaTag,
 }) {
-  const [imgError, setImgError] = useState(false);
+  const [failedSrcs, setFailedSrcs] = useState({});
   const isAdmired = celeb.stance === 'admired';
   const isSlapped = mood === 'slapped';
   const isNervous = mood === 'nervous';
   const isCheering = mood === 'cheering';
-  const bruise = BRUISE_STAGES[Math.min(slapCount, BRUISE_STAGES.length - 1)];
+  const bruise = getBruiseStage(bruiseLevel);
+
+  const primarySrc = isSlapped ? celeb.slapFaceUrl : celeb.normalFaceUrl;
+  const activeSrc = !failedSrcs[primarySrc]
+    ? primarySrc
+    : !failedSrcs[celeb.normalFaceUrl]
+    ? celeb.normalFaceUrl
+    : null;
 
   const activeSlapClass = isSlapped ? `slap-style-${slapStyle}` : '';
   const burstWord =
@@ -124,12 +124,14 @@ export function StickManCeleb({
         {/* Real face circular head mounted on top of the stick-man */}
         <div className="stick-head-wrapper">
           <div className="stick-head">
-            {!imgError ? (
+            {activeSrc ? (
               <img
-                src={celeb.faceUrl}
+                src={activeSrc}
                 alt={celeb.name}
                 className="face-photo"
-                onError={() => setImgError(true)}
+                onError={() =>
+                  setFailedSrcs((prev) => ({ ...prev, [activeSrc]: true }))
+                }
                 draggable={false}
               />
             ) : (
@@ -229,6 +231,11 @@ export function StickManCeleb({
             ? 'Unscathed'
             : `${slapCount} ${slapCount === 1 ? 'slap' : 'slaps'} · ${bruise.label}`}
         </span>
+        {justHealed && (
+          <span className="healed-pill" role="status">
+            🩹 Color improved!
+          </span>
+        )}
       </div>
     </div>
   );

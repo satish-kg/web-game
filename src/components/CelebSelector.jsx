@@ -55,7 +55,7 @@ export function CelebSelector({
                       title={`Remove ${c.name}`}
                       onClick={() => onToggleStance(c.id, 'admired')}
                     >
-                      <img src={c.faceUrl} alt={c.name} />
+                      <img src={c.normalFaceUrl} alt={c.name} />
                       <span>{c.name.split(' ')[0]}</span>
                       <em aria-hidden="true">×</em>
                     </button>
@@ -84,7 +84,7 @@ export function CelebSelector({
                       title={`Remove ${c.name}`}
                       onClick={() => onToggleStance(c.id, 'despised')}
                     >
-                      <img src={c.faceUrl} alt={c.name} />
+                      <img src={c.normalFaceUrl} alt={c.name} />
                       <span>{c.name.split(' ')[0]}</span>
                       <em aria-hidden="true">×</em>
                     </button>
@@ -146,7 +146,7 @@ export function CelebSelector({
           return (
             <article key={celeb.id} className={`celeb-pick-card ${cardState}`}>
               <div className="celeb-pick-avatar">
-                <img src={celeb.faceUrl} alt={celeb.name} loading="lazy" />
+                <img src={celeb.normalFaceUrl} alt={celeb.name} loading="lazy" />
                 <svg className="mini-shoulders" viewBox="0 0 80 28" aria-hidden="true">
                   <line x1="40" y1="0" x2="40" y2="12" />
                   <path d="M16 26 Q40 6 64 26" />

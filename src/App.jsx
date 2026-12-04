@@ -9,10 +9,13 @@ import { StickManCeleb } from './components/StickManCeleb';
 import { DiceRoller } from './components/DiceRoller';
 import { SlapImpactModal } from './components/SlapImpactModal';
 import { pickSecretSlapVictim } from './utils/secretSlapAlgo';
+import { BRUISE_STAGES, computeNextBruiseState } from './utils/bruiseState';
 import {
+  playCelebAudioClip,
   playDiceTick,
-  playOutcomeTone,
   playSlapSound,
+  selectCelebAudioCandidates,
+  stopCelebAudioClip,
 } from './utils/soundFx';
 import './App.css';
 
@@ -29,6 +32,9 @@ export function App() {
   const [showSlapModal, setShowSlapModal] = useState(false);
   const [lastOutcome, setLastOutcome] = useState(null);
   const [slapCounts, setSlapCounts] = useState({});
+  const [bruiseLevels, setBruiseLevels] = useState({});
+  const [slapsSinceHit, setSlapsSinceHit] = useState({});
+  const [healedIds, setHealedIds] = useState([]);
   const [history, setHistory] = useState([]);
 
   const rollIntervalRef = useRef(null);
@@ -51,7 +57,10 @@ export function App() {
   };
 
   useEffect(() => {
-    return () => clearTimers();
+    return () => {
+      clearTimers();
+      stopCelebAudioClip();
+    };
   }, []);
 
   const lineup = useMemo(() => {
@@ -109,11 +118,15 @@ export function App() {
 
   const resetArenaStats = () => {
     clearTimers();
+    stopCelebAudioClip();
     setIsRolling(false);
     setSlappedId(null);
     setShowSlapModal(false);
     setLastOutcome(null);
     setSlapCounts({});
+    setBruiseLevels({});
+    setSlapsSinceHit({});
+    setHealedIds([]);
     setHistory([]);
     setDiceValue(6);
   };
@@ -125,6 +138,7 @@ export function App() {
 
   const handleBackToSelect = () => {
     clearTimers();
+    stopCelebAudioClip();
     setIsRolling(false);
     setSlappedId(null);
     setShowSlapModal(false);
@@ -136,8 +150,16 @@ export function App() {
       clearTimeout(slapResetTimeoutRef.current);
       slapResetTimeoutRef.current = null;
     }
+    stopCelebAudioClip();
     setShowSlapModal(false);
     setSlappedId(null);
+  };
+
+  const handleToggleSound = () => {
+    setSoundEnabled((prev) => {
+      if (prev) stopCelebAudioClip();
+      return !prev;
+    });
   };
 
   const handleRollDice = () => {
@@ -175,13 +197,38 @@ export function App() {
       const quip =
         victim.slapQuips[Math.floor(Math.random() * victim.slapQuips.length)];
 
+      const wasAlreadyBlack =
+        (bruiseLevels[victimId] || 0) >= BRUISE_STAGES.length - 1;
+      const isConsecutiveHit =
+        history.length > 0 && history[0].victimId === victimId;
+      const { tier: audioTier, urls: audioCandidates } =
+        selectCelebAudioCandidates({
+          celeb: victim,
+          wasAlreadyBlack,
+          isConsecutiveHit,
+        });
+
+      const {
+        nextSlapCounts,
+        nextBruiseLevels,
+        nextSlapsSinceHit,
+        healedIds: recoveredIds,
+        healedNames,
+      } = computeNextBruiseState({
+        lineup,
+        victimId,
+        slapCounts,
+        bruiseLevels,
+        slapsSinceHit,
+      });
+
       setIsRolling(false);
       setSlappedId(victimId);
       setShowSlapModal(true);
-      setSlapCounts((prev) => ({
-        ...prev,
-        [victimId]: (prev[victimId] || 0) + 1,
-      }));
+      setSlapCounts(nextSlapCounts);
+      setBruiseLevels(nextBruiseLevels);
+      setSlapsSinceHit(nextSlapsSinceHit);
+      setHealedIds(recoveredIds);
 
       const outcome = {
         round: history.length + 1,
@@ -192,13 +239,19 @@ export function App() {
         dramaTag,
         slapStyle,
         slapLabel,
+        audioTier,
         quip,
+        healedNames,
       };
       setLastOutcome(outcome);
       setHistory((prev) => [outcome, ...prev].slice(0, 12));
 
       playSlapSound(slapStyle, soundEnabled);
-      playOutcomeTone(victim.stance, soundEnabled);
+      playCelebAudioClip(
+        audioCandidates,
+        soundEnabled,
+        slapStyle === 'double' ? 370 : 200
+      );
 
       slapResetTimeoutRef.current = setTimeout(() => {
         setShowSlapModal(false);
@@ -228,7 +281,7 @@ export function App() {
           <button
             type="button"
             className="btn-sound"
-            onClick={() => setSoundEnabled((prev) => !prev)}
+            onClick={handleToggleSound}
             aria-pressed={soundEnabled}
           >
             {soundEnabled ? '🔊 Sound On' : '🔇 Muted'}
@@ -302,6 +355,8 @@ export function App() {
                   {lastOutcome.stance === 'despised'
                     ? '(+100 Sweet Justice!)'
                     : '(-50 Ouch, wrong celeb!)'}
+                  {lastOutcome.healedNames?.length > 0 &&
+                    ` · 🩹 ${lastOutcome.healedNames.join(', ')} healed!`}
                 </span>
               </div>
             )}
@@ -324,6 +379,8 @@ export function App() {
                       celeb={celeb}
                       slotNumber={idx + 1}
                       slapCount={slapCounts[celeb.id] || 0}
+                      bruiseLevel={bruiseLevels[celeb.id] || 0}
+                      justHealed={healedIds.includes(celeb.id)}
                       mood={mood}
                       slapStyle={
                         lastOutcome?.victimId === celeb.id
@@ -356,7 +413,7 @@ export function App() {
                 <button
                   type="button"
                   className="btn-sound"
-                  onClick={() => setSoundEnabled((prev) => !prev)}
+                  onClick={handleToggleSound}
                   aria-pressed={soundEnabled}
                 >
                   {soundEnabled ? '🔊 Sound On' : '🔇 Muted'}
@@ -413,6 +470,7 @@ export function App() {
           outcome={lastOutcome}
           victim={lineup.find((c) => c.id === lastOutcome.victimId)}
           slapCount={slapCounts[lastOutcome.victimId] || 1}
+          bruiseLevel={bruiseLevels[lastOutcome.victimId] || 0}
           onClose={handleCloseSlapModal}
         />
       )}

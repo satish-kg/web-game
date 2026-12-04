@@ -1,24 +1,17 @@
 import { useEffect, useState } from 'react';
-
-const BRUISE_STAGES = [
-  { key: 'none', label: 'Unscathed' },
-  { key: 'pink', label: 'Pink' },
-  { key: 'red', label: 'Red' },
-  { key: 'deep-red', label: 'Deep Red' },
-  { key: 'deep-maroon', label: 'Deep Maroon' },
-  { key: 'blue', label: 'Blue' },
-  { key: 'black', label: 'Blackened' },
-];
+import { getBruiseStage } from '../utils/bruiseState';
 
 const SLAP_HAND_PATH =
   'M28 52 L14 26 C11 20 19 15 23 22 L34 42 L32 14 C32 7 41 7 42 14 L46 40 L52 12 C53 5 62 7 61 14 L58 41 L69 18 C72 12 80 16 77 22 L66 47 L84 36 C90 32 95 40 89 45 L67 64 C60 72 48 76 37 72 C29 69 25 60 28 52 Z';
 
-export function SlapImpactModal({ outcome, victim, slapCount, onClose }) {
-  const [imgError, setImgError] = useState(false);
-
-  useEffect(() => {
-    setImgError(false);
-  }, [victim?.id]);
+export function SlapImpactModal({
+  outcome,
+  victim,
+  slapCount,
+  bruiseLevel = 0,
+  onClose,
+}) {
+  const [failedSrcs, setFailedSrcs] = useState({});
 
   useEffect(() => {
     if (!outcome || !victim) return;
@@ -29,14 +22,20 @@ export function SlapImpactModal({ outcome, victim, slapCount, onClose }) {
       }
     };
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    const activeSrc = !failedSrcs[victim.slapFaceUrl]
+    ? victim.slapFaceUrl
+    : !failedSrcs[victim.normalFaceUrl]
+    ? victim.normalFaceUrl
+    : null;
+
+  return () => window.removeEventListener('keydown', handleKey);
   }, [outcome, victim, onClose]);
 
   if (!outcome || !victim) return null;
 
   const isDespised = outcome.stance === 'despised';
   const slapStyle = outcome.slapStyle || 'right';
-  const bruise = BRUISE_STAGES[Math.min(slapCount, BRUISE_STAGES.length - 1)];
+  const bruise = getBruiseStage(bruiseLevel);
 
   const burstWord =
     slapStyle === 'flying'
@@ -46,6 +45,12 @@ export function SlapImpactModal({ outcome, victim, slapCount, onClose }) {
       : slapStyle === 'double'
       ? 'WHAP!'
       : 'SMACK!';
+
+  const activeSrc = !failedSrcs[victim.slapFaceUrl]
+    ? victim.slapFaceUrl
+    : !failedSrcs[victim.normalFaceUrl]
+    ? victim.normalFaceUrl
+    : null;
 
   return (
     <div
@@ -74,6 +79,12 @@ export function SlapImpactModal({ outcome, victim, slapCount, onClose }) {
         <div className="slap-modal-banner">
           <span className="slap-style-chip">{outcome.slapLabel}</span>
           <span className="slap-drama-chip">{outcome.dramaTag}</span>
+          {outcome.audioTier === 'consecutive' && (
+            <span className="slap-drama-chip">🔁 Consecutive Clip</span>
+          )}
+          {outcome.audioTier === 'black' && (
+            <span className="slap-drama-chip">🖤 Blackout Clip</span>
+          )}
         </div>
 
         <div className="slap-modal-stage">
@@ -141,12 +152,14 @@ export function SlapImpactModal({ outcome, victim, slapCount, onClose }) {
 
           <div className="stick-head-wrapper modal-head-wrapper">
             <div className="stick-head modal-head">
-              {!imgError ? (
+              {activeSrc ? (
                 <img
-                  src={victim.faceUrl}
+                  src={activeSrc}
                   alt={victim.name}
                   className="face-photo"
-                  onError={() => setImgError(true)}
+                  onError={() =>
+                    setFailedSrcs((prev) => ({ ...prev, [activeSrc]: true }))
+                  }
                   draggable={false}
                 />
               ) : (

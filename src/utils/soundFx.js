@@ -1,5 +1,7 @@
 let audioCtx = null;
 let noiseBufferCache = null;
+let activeClip = null;
+let pendingClipTimer = null;
 
 function getAudioContext() {
   if (typeof window === 'undefined') return null;
@@ -15,7 +17,7 @@ function getAudioContext() {
   return audioCtx;
 }
 
-function getNoiseBuffer(ctx, durationSec = 1.5) {
+function getNoiseBuffer(ctx, durationSec = 0.5) {
   if (noiseBufferCache && noiseBufferCache.sampleRate === ctx.sampleRate) {
     return noiseBufferCache;
   }
@@ -50,22 +52,19 @@ export function playDiceTick(enabled = true) {
   osc.stop(now + 0.05);
 }
 
-/**
- * Classic cartoon punch / slap impact at an explicit AudioContext timestamp.
- */
-function triggerCartoonPunch(ctx, startTime, pitchMul = 1) {
-  // 1. Crisp slap crack (bandpass-filtered noise)
+function triggerCleanSlap(ctx, startTime, pitchMul = 1) {
+  // Crisp palm-slap snap
   const noise = ctx.createBufferSource();
   noise.buffer = getNoiseBuffer(ctx);
 
   const filter = ctx.createBiquadFilter();
   filter.type = 'bandpass';
-  filter.frequency.setValueAtTime(1750 * pitchMul, startTime);
-  filter.Q.setValueAtTime(1.1, startTime);
+  filter.frequency.setValueAtTime(1700 * pitchMul, startTime);
+  filter.Q.setValueAtTime(1.0, startTime);
 
   const noiseGain = ctx.createGain();
   noiseGain.gain.setValueAtTime(0.001, startTime);
-  noiseGain.gain.linearRampToValueAtTime(0.6, startTime + 0.006);
+  noiseGain.gain.linearRampToValueAtTime(0.62, startTime + 0.005);
   noiseGain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.13);
 
   noise.connect(filter);
@@ -74,41 +73,24 @@ function triggerCartoonPunch(ctx, startTime, pitchMul = 1) {
   noise.start(startTime);
   noise.stop(startTime + 0.14);
 
-  // 2. Heavy cartoon body thud (rapid downward sine sweep)
+  // Solid impact thump
   const thump = ctx.createOscillator();
   const thumpGain = ctx.createGain();
   thump.type = 'sine';
-  thump.frequency.setValueAtTime(240 * pitchMul, startTime);
-  thump.frequency.exponentialRampToValueAtTime(42, startTime + 0.14);
+  thump.frequency.setValueAtTime(210 * pitchMul, startTime);
+  thump.frequency.exponentialRampToValueAtTime(48, startTime + 0.11);
 
-  thumpGain.gain.setValueAtTime(0.55, startTime);
-  thumpGain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.15);
+  thumpGain.gain.setValueAtTime(0.45, startTime);
+  thumpGain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.12);
 
   thump.connect(thumpGain);
   thumpGain.connect(ctx.destination);
   thump.start(startTime);
-  thump.stop(startTime + 0.16);
-
-  // 3. Comical rubbery "boing" overtone
-  const boing = ctx.createOscillator();
-  const boingGain = ctx.createGain();
-  boing.type = 'triangle';
-  boing.frequency.setValueAtTime(340 * pitchMul, startTime + 0.02);
-  boing.frequency.exponentialRampToValueAtTime(590 * pitchMul, startTime + 0.09);
-  boing.frequency.exponentialRampToValueAtTime(260 * pitchMul, startTime + 0.18);
-
-  boingGain.gain.setValueAtTime(0.14, startTime + 0.02);
-  boingGain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.19);
-
-  boing.connect(boingGain);
-  boingGain.connect(ctx.destination);
-  boing.start(startTime + 0.02);
-  boing.stop(startTime + 0.2);
+  thump.stop(startTime + 0.13);
 }
 
 /**
- * Plays slap sound matched to animation style:
- * 'left' | 'right' | 'flying' | 'double'
+ * Plays the pure slap sound (two slaps for 'double', single crisp slap otherwise).
  */
 export function playSlapSound(style = 'right', enabled = true) {
   if (!enabled) return;
@@ -116,164 +98,108 @@ export function playSlapSound(style = 'right', enabled = true) {
   if (!ctx) return;
 
   const now = ctx.currentTime;
-
-  if (style === 'flying') {
-    // Cartoon diving whistle ("wheeee-POW!")
-    const whistle = ctx.createOscillator();
-    const wGain = ctx.createGain();
-    whistle.type = 'sine';
-    whistle.frequency.setValueAtTime(980, now);
-    whistle.frequency.exponentialRampToValueAtTime(320, now + 0.17);
-
-    wGain.gain.setValueAtTime(0.12, now);
-    wGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-
-    whistle.connect(wGain);
-    wGain.connect(ctx.destination);
-    whistle.start(now);
-    whistle.stop(now + 0.18);
-
-    triggerCartoonPunch(ctx, now + 0.14, 0.9);
-  } else if (style === 'double') {
-    // Two rapid cartoon punches ("whap-WHAP!")
-    triggerCartoonPunch(ctx, now, 1.08);
-    triggerCartoonPunch(ctx, now + 0.2, 0.92);
+  if (style === 'double') {
+    triggerCleanSlap(ctx, now, 1.06);
+    triggerCleanSlap(ctx, now + 0.19, 0.94);
   } else {
-    triggerCartoonPunch(ctx, now, style === 'left' ? 1.06 : 0.98);
+    triggerCleanSlap(ctx, now, style === 'left' ? 1.04 : 0.98);
   }
+}
+
+export function stopCelebAudioClip() {
+  if (pendingClipTimer) {
+    clearTimeout(pendingClipTimer);
+    pendingClipTimer = null;
+  }
+  if (activeClip) {
+    activeClip.pause();
+    activeClip.currentTime = 0;
+    activeClip = null;
+  }
+}
+
+function expandWithWavFallback(url) {
+  if (!url) return [];
+  if (/\.mp3$/i.test(url)) {
+    return [url, url.replace(/\.mp3$/i, '.wav')];
+  }
+  return [url];
 }
 
 /**
- * Synthesized crowd applause (staggered crisp claps + warm cheering swell).
+ * Selects which celeb audio tier to play and builds an ordered fallback chain:
+ * 1. 'black' — when slapped after face has already turned Blackened
+ * 2. 'consecutive' — when slapped multiple consecutive rounds in a row
+ * 3. 'default' — normal slap audio
  */
-export function playApplause(enabled = true) {
-  if (!enabled) return;
-  const ctx = getAudioContext();
-  if (!ctx) return;
+export function selectCelebAudioCandidates({
+  celeb,
+  wasAlreadyBlack,
+  isConsecutiveHit,
+}) {
+  const clips = celeb?.audioClips || {};
+  const defaultUrls = expandWithWavFallback(clips.default || celeb?.audioUrl);
 
-  const base = ctx.currentTime + 0.18;
-  const noiseBuf = getNoiseBuffer(ctx);
-
-  // Crowd roar / room bed
-  const bed = ctx.createBufferSource();
-  bed.buffer = noiseBuf;
-  const bedFilter = ctx.createBiquadFilter();
-  bedFilter.type = 'bandpass';
-  bedFilter.frequency.setValueAtTime(1150, base);
-  bedFilter.Q.setValueAtTime(0.55, base);
-
-  const bedGain = ctx.createGain();
-  bedGain.gain.setValueAtTime(0.001, base);
-  bedGain.gain.linearRampToValueAtTime(0.12, base + 0.16);
-  bedGain.gain.setValueAtTime(0.11, base + 0.7);
-  bedGain.gain.exponentialRampToValueAtTime(0.001, base + 1.25);
-
-  bed.connect(bedFilter);
-  bedFilter.connect(bedGain);
-  bedGain.connect(ctx.destination);
-  bed.start(base);
-  bed.stop(base + 1.28);
-
-  // Individual randomized claps overlapping in rapid bursts
-  const clapCount = 26;
-  for (let i = 0; i < clapCount; i++) {
-    const t = base + (i / clapCount) * 0.95 + (Math.random() * 0.04);
-    const clap = ctx.createBufferSource();
-    clap.buffer = noiseBuf;
-
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1300 + Math.random() * 1400, t);
-    bp.Q.setValueAtTime(1.8, t);
-
-    const g = ctx.createGain();
-    const peak = (0.09 + Math.random() * 0.07) * (1 - (i / clapCount) * 0.4);
-    g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(peak, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
-
-    clap.connect(bp);
-    bp.connect(g);
-    g.connect(ctx.destination);
-    clap.start(t, Math.random() * 0.3, 0.08);
+  if (wasAlreadyBlack && clips.black) {
+    return {
+      tier: 'black',
+      urls: [...expandWithWavFallback(clips.black), ...defaultUrls],
+    };
   }
+
+  if (isConsecutiveHit && clips.consecutive) {
+    return {
+      tier: 'consecutive',
+      urls: [...expandWithWavFallback(clips.consecutive), ...defaultUrls],
+    };
+  }
+
+  return {
+    tier: 'default',
+    urls: defaultUrls,
+  };
 }
 
 /**
- * Synthesized sitcom crowd laughter ("ha-ha-ha-ha-haa!").
+ * Plays the slapped celebrity's short funny audio clip right after the slap sound.
+ * Tries each candidate URL in order (e.g. .mp3 -> .wav -> default) until one plays.
  */
-export function playCrowdLaughter(enabled = true) {
-  if (!enabled) return;
-  const ctx = getAudioContext();
-  if (!ctx) return;
+export function playCelebAudioClip(audioSources, enabled = true, delayMs = 200) {
+  stopCelebAudioClip();
+  const candidates = Array.isArray(audioSources)
+    ? audioSources.filter(Boolean)
+    : audioSources
+    ? expandWithWavFallback(audioSources)
+    : [];
 
-  const base = ctx.currentTime + 0.18;
-  const noiseBuf = getNoiseBuffer(ctx);
-  const syllables = 6;
-
-  // Multiple mock voices laughing together
-  const voices = [
-    { pitch: 230, offset: 0 },
-    { pitch: 310, offset: 0.03 },
-    { pitch: 185, offset: 0.05 },
-  ];
-
-  voices.forEach((voice) => {
-    for (let s = 0; s < syllables; s++) {
-      const t = base + voice.offset + s * 0.145;
-      const dur = s === syllables - 1 ? 0.24 : 0.11;
-
-      const osc = ctx.createOscillator();
-      osc.type = 'sawtooth';
-      const startFreq = voice.pitch * (1.08 - s * 0.045);
-      osc.frequency.setValueAtTime(startFreq, t);
-      osc.frequency.exponentialRampToValueAtTime(startFreq * 0.82, t + dur);
-
-      const formant = ctx.createBiquadFilter();
-      formant.type = 'bandpass';
-      formant.frequency.setValueAtTime(880 + (voice.pitch - 180) * 1.4, t);
-      formant.Q.setValueAtTime(2.6, t);
-
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.055, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-
-      osc.connect(formant);
-      formant.connect(g);
-      g.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + dur + 0.01);
-    }
-  });
-
-  // Airy breathy chuckle layer
-  for (let s = 0; s < syllables; s++) {
-    const t = base + s * 0.145;
-    const breath = ctx.createBufferSource();
-    breath.buffer = noiseBuf;
-
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1100, t);
-    bp.Q.setValueAtTime(2.0, t);
-
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.001, t);
-    g.gain.linearRampToValueAtTime(0.065, t + 0.025);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
-
-    breath.connect(bp);
-    bp.connect(g);
-    g.connect(ctx.destination);
-    breath.start(t, Math.random() * 0.2, 0.12);
+  if (!enabled || candidates.length === 0 || typeof Audio === 'undefined') {
+    return;
   }
-}
 
-export function playOutcomeTone(stance, enabled = true) {
-  if (stance === 'despised') {
-    playApplause(enabled);
-  } else {
-    playCrowdLaughter(enabled);
-  }
+  pendingClipTimer = setTimeout(() => {
+    pendingClipTimer = null;
+
+    const tryIndex = (idx) => {
+      if (idx >= candidates.length) return;
+      try {
+        const audio = new Audio(candidates[idx]);
+        audio.volume = 0.85;
+        audio.addEventListener(
+          'error',
+          () => {
+            if (activeClip === audio) {
+              tryIndex(idx + 1);
+            }
+          },
+          { once: true }
+        );
+        activeClip = audio;
+        audio.play().catch(() => {});
+      } catch {
+        tryIndex(idx + 1);
+      }
+    };
+
+    tryIndex(0);
+  }, delayMs);
 }
